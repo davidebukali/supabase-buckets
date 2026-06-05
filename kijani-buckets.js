@@ -2,10 +2,9 @@
 
 // ---cut---
 import 'dotenv/config'
-import { createClient } from '@supabase/supabase-js'
 
-// Create Supabase client
-const supabaseUrl = process.env.SUPABASE_URL || 'https://staging.kijaniforestry.com:9443/'
+// Supabase config
+const supabaseUrl = process.env.SUPABASE_URL || 'https://dev.kijaniforestry.com:8443/'
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY
 const bucketName = process.env.SUPABASE_BUCKET || 'kijani-media'
 
@@ -14,12 +13,57 @@ if (!supabaseKey) {
   process.exit(1)
 }
 
-const supabase = createClient(supabaseUrl, supabaseKey)
+/**
+ * Upload a file to Supabase Storage using the REST API and fetch.
+ *
+ * @param {string} uploadPath - Path (including folders) inside the bucket.
+ * @param {Blob | ArrayBuffer | Uint8Array} body - File contents to upload.
+ * @param {string} contentType - MIME type of the file.
+ * @returns {Promise<{ path: string }>} - Minimal data object containing the file path.
+ */
+async function uploadToSupabase(uploadPath, body, contentType) {
+  const baseUrl = supabaseUrl.replace(/\/+$/, '')
+  const encodedPath = uploadPath
+    .split('/')
+    .filter(Boolean)
+    .map(encodeURIComponent)
+    .join('/')
+
+  const url = `${baseUrl}/storage/v1/object/${encodeURIComponent(bucketName)}/${encodedPath}`
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': contentType,
+      apikey: supabaseKey,
+      Authorization: `Bearer ${supabaseKey}`,
+      'x-upsert': 'true',
+    },
+    body,
+  })
+
+  if (!response.ok) {
+    const errorText = await response.text().catch(() => '')
+    throw new Error(
+      `Failed to upload to Supabase: ${response.status} ${response.statusText} ${errorText}`,
+    )
+  }
+
+  // Supabase usually returns JSON with a Key or path field, but we guarantee a path for callers.
+  let path = uploadPath
+  try {
+    const result = await response.json()
+    path = result?.Key || result?.path || uploadPath
+  } catch {
+    // Ignore JSON parse errors and fall back to the provided uploadPath
+  }
+
+  return { path }
+}
 
 const imageUrls = [
   // Add image URLs here.
-  // 'https://example.com/image-1.jpg',
-  // 'https://example.com/image-2.png',
+  'https://cgencyubajghuixlrkhj.supabase.co/storage/v1/object/2024-app-uploads/garden-photos/wide_photo_recybuetyahnu68AZ.jpg',
 ]
 
 // Upload an image from a URL using standard upload
@@ -34,17 +78,7 @@ async function uploadFile(imageUrl, filePath) {
   const imageBlob = await response.blob()
   const uploadPath = filePath || getFilePathFromUrl(imageUrl, contentType)
 
-  const { data, error } = await supabase.storage
-    .from(bucketName)
-    .upload(uploadPath, imageBlob, {
-      contentType,
-      upsert: true,
-    })
-
-  if (error) {
-    throw error
-  }
-
+  const data = await uploadToSupabase(uploadPath, imageBlob, contentType)
   return data
 }
 
